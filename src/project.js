@@ -14,6 +14,13 @@ function uuid() {
   return crypto.randomUUID();
 }
 
+/** dn.legacy.Color.toWhite: move each channel towards 255. */
+function toWhite(hex, ratio) {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = (v) => Math.round(v + (255 - v) * ratio);
+  return "#" + [n >> 16, (n >> 8) & 255, n & 255].map((v) => ch(v).toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
 class LdtkProject {
   constructor(file) {
     this.file = path.resolve(file);
@@ -165,6 +172,25 @@ class LdtkProject {
       // The deprecated "instances" array: LDtk fills it in some projects and leaves it empty in others. Follow the file.
       const filled = (this.json.toc || []).some((t) => (t.instances || []).length);
       this.json.toc = toc.map((t) => ({ identifier: t.identifier, instances: filled ? t.instancesData.map((x) => x.iids) : [], instancesData: t.instancesData }));
+    }
+    // Level colours (Level.getSmartColor in LDtk): a smart-colour level field wins, else the bg colour, lightened 45%
+    for (const lv of this.allLevels()) {
+      lv.__bgColor = lv.bgColor || this.json.defaultLevelBgColor;
+      let c = null;
+      for (const fd of this.defs.levelFields) {
+        const fi = (lv.fieldInstances || []).find((f) => f.defUid === fd.uid);
+        if (!fi || !fd.useForSmartColor) continue;
+        for (const v of Array.isArray(fi.__value) ? fi.__value : [fi.__value]) {
+          if (v == null) continue;
+          if (/Color/.test(fd.__type)) { c = v; break; }
+          const m = /Enum[.(](\w+)/.exec(fd.__type);
+          const ed = m && this.defs.enums.concat(this.defs.externalEnums || []).find((e) => e.identifier === m[1]);
+          const ev = ed && ed.values.find((x) => x.id === v);
+          if (ev) { c = "#" + ev.color.toString(16).padStart(6, "0").toUpperCase(); break; }
+        }
+        if (c) break;
+      }
+      lv.__smartColor = toWhite(c || lv.__bgColor, 0.45);
     }
     // Neighbours (only meaningful for Free / GridVania layouts)
     for (const w of this.worlds()) {

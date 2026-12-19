@@ -129,6 +129,8 @@ function validate(proj) {
     if (!lv.layerInstances) { problems.push(`Level ${lv.identifier} has no layer data`); continue; }
     if (lv.layerInstances.length !== proj.defs.layers.length) problems.push(`Level ${lv.identifier} has ${lv.layerInstances.length} layers but the project defines ${proj.defs.layers.length}`);
     for (const li of lv.layerInstances) {
+      const cw = Math.ceil((lv.pxWid - (li.pxOffsetX || 0)) / li.__gridSize), ch = Math.ceil((lv.pxHei - (li.pxOffsetY || 0)) / li.__gridSize);
+      if (li.__cWid !== cw || li.__cHei !== ch) problems.push(`${lv.identifier}/${li.__identifier}: layer is ${li.__cWid}x${li.__cHei} cells, LDtk expects ${cw}x${ch}`);
       if (li.__type === "IntGrid" && li.intGridCsv.length !== li.__cWid * li.__cHei) problems.push(`${lv.identifier}/${li.__identifier}: IntGrid has ${li.intGridCsv.length} cells, expected ${li.__cWid * li.__cHei}`);
       for (const e of li.entityInstances) {
         if (iids.has(e.iid)) problems.push(`Duplicate entity iid ${e.iid}`); iids.add(e.iid);

@@ -13,7 +13,7 @@ const STORE_URL = "https://strelizas.itch.io/ldtk-mcp";
 const R = require("./render");
 const png = require("./png");
 
-const VERSION = "1.1.0";
+const VERSION = "1.1.1";
 let project = null;
 
 function getProject(args) {
