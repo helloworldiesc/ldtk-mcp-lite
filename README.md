@@ -19,7 +19,7 @@ to images, using your real tilesets and auto-tiles, with a coordinate grid.
 | `ldtk_open_project` | Project overview: worlds, levels, layers, IntGrid values, entity types and fields, tilesets, enums |
 | `ldtk_get_level` | Level details: fields, neighbours, entities with their field values, IntGrid layers as ASCII maps |
 | `ldtk_find_entities` | Search entities across all levels by type, tag or field value |
-| `ldtk_render_level` | Picture of a level, with an optional grid, layer filtering and an IntGrid view |
+| `ldtk_render_level` | Picture of a level, with an optional grid, entity name tags, layer filtering and an IntGrid view |
 | `ldtk_render_world` | Picture of the whole world map |
 | `ldtk_render_tileset` | A tileset with tile edges marked |
 | `ldtk_validate` | Finds duplicate ids, wrong layer sizes, out-of-bounds entities, empty required fields, broken references and overlapping levels |

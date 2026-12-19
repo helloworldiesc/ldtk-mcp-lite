@@ -7,13 +7,14 @@ const { LdtkProject } = require("./project");
 const read = require("./read");
 // The full edition ships the editing modules; the free Lite edition is read-only.
 let ops = null;
-try { ops = require("./ops"); } catch (e) { if (e.code !== "MODULE_NOT_FOUND") throw e; }
+let defs = null;
+try { ops = require("./ops"); defs = require("./defs"); } catch (e) { if (e.code !== "MODULE_NOT_FOUND") throw e; }
 const EDITION = ops ? "full" : "lite";
 const STORE_URL = "https://strelizas.itch.io/ldtk-mcp";
 const R = require("./render");
 const png = require("./png");
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.1";
 let project = null;
 
 function getProject(args) {
@@ -80,6 +81,7 @@ const tools = [
         layers: S("array", "Only draw these layers", { items: { type: "string" } }),
         hide: S("array", "Hide these layers", { items: { type: "string" } }),
         showIntGrid: S("boolean", "Draw IntGrid values as coloured cells instead of their auto-tiles"),
+        labels: S("boolean", "Label entities with their name and enum/displayed field values (default true)"),
         scale: S("number", "Zoom factor (default: fit about 1600 px)"),
         savePath: S("string", "Also write the PNG to this path"),
       },
@@ -88,7 +90,7 @@ const tools = [
     run: (a) => {
       const p = getProject(a);
       const lv = p.level(a.level);
-      const r = R.renderLevel(p, lv, { grid: a.grid !== false, layers: a.layers, hide: a.hide, showIntGrid: a.showIntGrid, scale: a.scale });
+      const r = R.renderLevel(p, lv, { grid: a.grid !== false, layers: a.layers, hide: a.hide, showIntGrid: a.showIntGrid, scale: a.scale, labels: a.labels });
       if (a.savePath) fs.writeFileSync(path.resolve(a.savePath), r.png);
       const note = `${lv.identifier}: ${lv.pxWid}x${lv.pxHei}px, rendered at ${+r.scale.toFixed(3)}x` + (a.grid !== false ? ". Numbers on the edges are cell coordinates." : "") + (r.missingImages.length ? `. Missing tileset images: ${r.missingImages.join(", ")}` : "");
       return { image: r.png, text: note };
@@ -244,6 +246,179 @@ const tools = [
     description: "Delete a level (a backup is kept; ldtk_undo restores it).",
     inputSchema: { type: "object", properties: { project: projectArg, level: levelArg, dryRun: dryRunArg }, required: ["level"] },
     run: (a) => edit(a, (p) => ops.deleteLevel(p, a.level)),
+  },
+  // ---------------------------------------------------------------- project setup (definitions)
+  {
+    name: "ldtk_add_layer",
+    edit: true,
+    description: "Add a layer to the project (every level gets it). type: IntGrid (collision/terrain values), Entities, Tiles (hand-placed tiles) or AutoLayer (tiles from rules reading an IntGrid layer). New layers go on top (index 0) like in LDtk.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: projectArg, identifier: S("string", "Layer name, e.g. Collisions"), type: S("string", "IntGrid | Entities | Tiles | AutoLayer", { enum: ["IntGrid", "Entities", "Tiles", "AutoLayer"] }),
+        gridSize: S("integer", "Cell size in px (default: the tileset's tile size, else the project default)"), tileset: S("string", "Tileset identifier (Tiles / AutoLayer / IntGrid)"),
+        autoSourceLayer: S("string", "AutoLayer only: the IntGrid layer its rules read"),
+        intGridValues: S("array", "IntGrid only: values, e.g. [{identifier:'wall', color:'#FFFFFF'}, 'water'] (numbered from 1)", { items: {} }),
+        index: S("integer", "Position in the layer list, 0 = top"), displayOpacity: S("number", "0..1"), pxOffsetX: S("integer", "Offset px"), pxOffsetY: S("integer", "Offset px"),
+        requiredTags: S("array", "Entities only: only entities with one of these tags", { items: { type: "string" } }), excludedTags: S("array", "Entities only", { items: { type: "string" } }),
+        dryRun: dryRunArg,
+      },
+      required: ["type"],
+    },
+    run: (a) => edit(a, (p) => defs.addLayer(p, a)),
+  },
+  {
+    name: "ldtk_update_layer",
+    edit: true,
+    description: "Change a layer: rename, reorder (index), tileset, opacity, offsets, grid size (only while empty, except Entities layers), and IntGrid values (add, rename/recolour, remove: removed values are cleared from every level and auto-tiles recomputed).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: projectArg, layer: S("string", "Layer identifier"), identifier: S("string", "New name"), index: S("integer", "New position, 0 = top"),
+        tileset: S("string", "Tileset identifier, or null"), gridSize: S("integer", "New cell size px"), displayOpacity: S("number", "0..1"),
+        pxOffsetX: S("integer", "px"), pxOffsetY: S("integer", "px"), requiredTags: S("array", "Entities only", { items: { type: "string" } }), excludedTags: S("array", "Entities only", { items: { type: "string" } }),
+        addIntGridValues: S("array", "[{identifier, color, value?}] or names", { items: {} }), updateIntGridValues: S("array", "[{value, identifier?, color?}]", { items: { type: "object" } }),
+        removeIntGridValues: S("array", "Values to remove, e.g. [3]", { items: { type: "integer" } }), dryRun: dryRunArg,
+      },
+      required: ["layer"],
+    },
+    run: (a) => edit(a, (p) => defs.updateLayer(p, a)),
+  },
+  {
+    name: "ldtk_delete_layer",
+    edit: true,
+    description: "Delete a layer from the project and every level. Refuses if it has content unless deleteContent is true, and if another layer uses it as auto-layer source.",
+    inputSchema: { type: "object", properties: { project: projectArg, layer: S("string", "Layer identifier"), deleteContent: S("boolean", "Also delete its tiles/values/entities"), dryRun: dryRunArg }, required: ["layer"] },
+    run: (a) => edit(a, (p) => defs.deleteLayer(p, a)),
+  },
+  {
+    name: "ldtk_add_entity_type",
+    edit: true,
+    description: "Define a new entity type (e.g. Enemy, Chest, Door) with its size, colour, pivot, look and fields. Fields use the same spec as ldtk_add_field.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: projectArg, identifier: S("string", "Name, e.g. Enemy"), width: S("integer", "px"), height: S("integer", "px"), color: S("string", "#RRGGBB (default: next free palette colour)"),
+        pivot: S("array", "[x, y] 0..1 (default: project default)", { items: { type: "number" } }), renderMode: S("string", "Rectangle | Ellipse | Tile | Cross"),
+        tile: S("object", "Look: {tileset?, tileId} or {tileset?, x, y, w?, h?}"), tags: S("array", "Tags", { items: { type: "string" } }),
+        maxCount: S("integer", "0 = unlimited"), limitScope: S("string", "PerLevel | PerLayer | PerWorld"), limitBehavior: S("string", "MoveLastOne | DiscardOldOnes | PreventAdding"),
+        resizableX: S("boolean", "Width can vary per instance"), resizableY: S("boolean", "Height can vary"), hollow: S("boolean", "Click-through"), showName: S("boolean", "Show name in editor"),
+        allowOutOfBounds: S("boolean", "May be placed outside the level"), exportToToc: S("boolean", "List in the table of contents"), doc: S("string", "Description"),
+        fields: S("array", "Field specs: [{identifier, type, default?, canBeNull?, isArray?, ...}]", { items: { type: "object" } }), dryRun: dryRunArg,
+      },
+      required: ["identifier"],
+    },
+    run: (a) => edit(a, (p) => defs.addEntityType(p, a)),
+  },
+  {
+    name: "ldtk_update_entity_type",
+    edit: true,
+    description: "Change an entity type (rename, size, colour, pivot, look, tags, limits...). Every placed entity of that type is updated.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: projectArg, entityType: S("string", "Entity type identifier"), identifier: S("string", "New name"), width: S("integer", "px"), height: S("integer", "px"), color: S("string", "#RRGGBB"),
+        pivot: S("array", "[x, y]", { items: { type: "number" } }), renderMode: S("string", "Rectangle | Ellipse | Tile | Cross"), tile: S("object", "{tileset?, tileId} / {x,y,w,h}, or null"),
+        tags: S("array", "Tags", { items: { type: "string" } }), maxCount: S("integer", "0 = unlimited"), limitScope: S("string", "PerLevel | PerLayer | PerWorld"), limitBehavior: S("string", "MoveLastOne | DiscardOldOnes | PreventAdding"),
+        resizableX: S("boolean", ""), resizableY: S("boolean", ""), hollow: S("boolean", ""), showName: S("boolean", ""), allowOutOfBounds: S("boolean", ""), exportToToc: S("boolean", ""), doc: S("string", ""), dryRun: dryRunArg,
+      },
+      required: ["entityType"],
+    },
+    run: (a) => edit(a, (p) => defs.updateEntityType(p, a)),
+  },
+  {
+    name: "ldtk_delete_entity_type",
+    edit: true,
+    description: "Delete an entity type. If any are placed, pass deleteInstances: true (references to them are cleared).",
+    inputSchema: { type: "object", properties: { project: projectArg, entityType: S("string", "Entity type identifier"), deleteInstances: S("boolean", "Also delete placed entities"), dryRun: dryRunArg }, required: ["entityType"] },
+    run: (a) => edit(a, (p) => defs.deleteEntityType(p, a)),
+  },
+  {
+    name: "ldtk_add_field",
+    edit: true,
+    description: "Add a field to an entity type or to levels (owner: 'level'). Types: Int, Float, Bool, String, Text, Color, FilePath, Tile, Enum:<EnumName>, and for entities Point, EntityRef. Existing entities/levels get the default value.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: projectArg, owner: S("string", "Entity type identifier, or 'level'"), identifier: S("string", "Field name, e.g. hp"), type: S("string", "Int | Float | Bool | String | Text | Color | FilePath | Tile | Point | EntityRef | Enum:<Name>"),
+        default: S("string", "Default value (number, bool, text, #RRGGBB, enum value, or {x,y,w,h} for Tile)"), canBeNull: S("boolean", "May be empty"), isArray: S("boolean", "A list of values"),
+        min: S("number", "Int/Float minimum"), max: S("number", "Int/Float maximum"), arrayMinLength: S("integer", ""), arrayMaxLength: S("integer", ""),
+        editorDisplayMode: S("string", "Hidden | ValueOnly | NameAndValue | EntityTile | PointStar | PointPath | RefLinkBetweenCenters | ..."), editorDisplayPos: S("string", "Above | Center | Beneath"),
+        useForSmartColor: S("boolean", "Colour/enum field tints the entity"), tileset: S("string", "Tile fields: tileset identifier"), allowedRefs: S("string", "EntityRef: Any | OnlySame | OnlyTags | OnlySpecificEntity"),
+        doc: S("string", "Description"), dryRun: dryRunArg,
+      },
+      required: ["owner", "identifier", "type"],
+    },
+    run: (a) => edit(a, (p) => defs.addField(p, a)),
+  },
+  {
+    name: "ldtk_update_field",
+    edit: true,
+    description: "Change a field definition: rename, default value, nullable, min/max, display. Instances that never had a value set follow the new default, like in LDtk.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: projectArg, owner: S("string", "Entity type identifier, or 'level'"), field: S("string", "Field name"), identifier: S("string", "New name"), default: S("string", "New default (null to clear)"),
+        canBeNull: S("boolean", ""), min: S("number", ""), max: S("number", ""), editorDisplayMode: S("string", ""), editorDisplayPos: S("string", ""), useForSmartColor: S("boolean", ""),
+        exportToToc: S("boolean", ""), tileset: S("string", "Tile fields"), doc: S("string", ""), dryRun: dryRunArg,
+      },
+      required: ["owner", "field"],
+    },
+    run: (a) => edit(a, (p) => defs.updateField(p, a)),
+  },
+  {
+    name: "ldtk_delete_field",
+    edit: true,
+    description: "Delete a field from an entity type or from levels, with its values everywhere.",
+    inputSchema: { type: "object", properties: { project: projectArg, owner: S("string", "Entity type identifier, or 'level'"), field: S("string", "Field name"), dryRun: dryRunArg }, required: ["owner", "field"] },
+    run: (a) => edit(a, (p) => defs.deleteField(p, a)),
+  },
+  {
+    name: "ldtk_add_enum",
+    edit: true,
+    description: "Create an enum (a list of named values, e.g. ItemType: Sword, Shield, Potion) to use in Enum fields.",
+    inputSchema: {
+      type: "object",
+      properties: { project: projectArg, identifier: S("string", "Enum name"), values: S("array", "Values: names, or {id, color}", { items: {} }), dryRun: dryRunArg },
+      required: ["identifier"],
+    },
+    run: (a) => edit(a, (p) => defs.addEnum(p, a)),
+  },
+  {
+    name: "ldtk_update_enum",
+    edit: true,
+    description: "Change an enum: rename it, add/remove/rename values, set value colours or icon tiles. Fields and placed values follow (removed values are cleared).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: projectArg, enum: S("string", "Enum identifier"), identifier: S("string", "New name"), addValues: S("array", "Names or {id, color}", { items: {} }),
+        removeValues: S("array", "Value names", { items: { type: "string" } }), renameValues: S("object", "{ OldName: NewName }"),
+        updateValues: S("array", "[{id, color?, tile?: {tileset?, tileId} | null}]", { items: { type: "object" } }), iconTileset: S("string", "Tileset for value icons"), dryRun: dryRunArg,
+      },
+      required: ["enum"],
+    },
+    run: (a) => edit(a, (p) => defs.updateEnum(p, a)),
+  },
+  {
+    name: "ldtk_delete_enum",
+    edit: true,
+    description: "Delete an enum that no field uses.",
+    inputSchema: { type: "object", properties: { project: projectArg, enum: S("string", "Enum identifier"), dryRun: dryRunArg }, required: ["enum"] },
+    run: (a) => edit(a, (p) => defs.deleteEnum(p, a)),
+  },
+  {
+    name: "ldtk_add_tileset",
+    edit: true,
+    description: "Add a tileset from a PNG image (path relative to the project or absolute). Then use it in a Tiles layer, entity looks or enum icons.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: projectArg, image: S("string", "PNG path"), tileGridSize: S("integer", "Tile size px (default: project grid)"), spacing: S("integer", "px between tiles"),
+        padding: S("integer", "px around the image"), identifier: S("string", "Name (default: from the file name)"), dryRun: dryRunArg,
+      },
+      required: ["image"],
+    },
+    run: (a) => edit(a, (p) => defs.addTileset(p, a)),
   },
   {
     name: "ldtk_validate",

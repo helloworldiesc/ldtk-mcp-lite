@@ -104,6 +104,57 @@ function text(c, str, x, y, rgb, s = 1) {
   }
 }
 
+
+// 5x7 font for entity labels (upper case; lower case is drawn as upper case)
+const F5 = (() => {
+  const g = {
+    A: "01110100011000111111100011000110001", B: "11110100011000111110100011000111110", C: "01110100011000010000100001000101110",
+    D: "11110100011000110001100011000111110", E: "11111100001000011110100001000011111", F: "11111100001000011110100001000010000",
+    G: "01110100011000010111100011000101111", H: "10001100011000111111100011000110001", I: "01110001000010000100001000010001110",
+    J: "00111000100001000010000101001001100", K: "10001100101010011000101001001010001", L: "10000100001000010000100001000011111",
+    M: "10001110111010110101100011000110001", N: "10001100011100110101100111000110001", O: "01110100011000110001100011000101110",
+    P: "11110100011000111110100001000010000", Q: "01110100011000110001101011001001101", R: "11110100011000111110101001001010001",
+    S: "01111100001000001110000010000111110", T: "11111001000010000100001000010000100", U: "10001100011000110001100011000101110",
+    V: "10001100011000110001100010101000100", W: "10001100011000110101101011010101010", X: "10001100010101000100010101000110001",
+    Y: "10001100010101000100001000010000100", Z: "11111000010001000100010001000011111",
+    0: "01110100011001110101110011000101110", 1: "00100011000010000100001000010001110", 2: "01110100010000100010001000100011111",
+    3: "11111000100010000010000011000101110", 4: "00010001100101010010111110001000010", 5: "11111100001111000001000011000101110",
+    6: "00110010001000011110100011000101110", 7: "11111000010001000100010000100001000", 8: "01110100011000101110100011000101110",
+    9: "01110100011000101111000010001001100", _: "00000000000000000000000000000011111", "-": "00000000000000011111000000000000000",
+    "=": "00000000001111100000111110000000000", ":": "00000011000110000000011000110000000", ".": "00000000000000000000000000110001100",
+    ",": "00000000000000000000011000010001000", "/": "00000000010001000100010001000000000", "#": "01010010101111101010111110101001010",
+    "?": "01110100010000100010001000000000100", "(": "00010001000100001000010000010000010", ")": "01000001000001000010000100010001000",
+    "+": "00000001000010011111001000010000000", " ": "00000000000000000000000000000000000",
+  };
+  return g;
+})();
+function label(c, str, x, y, rgb, s = 1) {
+  for (const ch of String(str).toUpperCase()) {
+    const g = F5[ch] || F5["?"];
+    for (let i = 0; i < 35; i++) if (g[i] === "1") c.rect(x + (i % 5) * s, y + Math.floor(i / 5) * s, s, s, rgb);
+    x += 6 * s;
+  }
+}
+const labelWidth = (str, s = 1) => String(str).length * 6 * s - s;
+
+/** What LDtk would show next to an entity: its name, then enum values and fields displayed in the editor. */
+function entityLabel(proj, ed, e) {
+  const bits = [ed ? ed.identifier : e.__identifier];
+  for (const fi of e.fieldInstances || []) {
+    const fd = ed && ed.fieldDefs.find((f) => f.uid === fi.defUid);
+    if (!fd || fi.__value == null || (Array.isArray(fi.__value) && !fi.__value.length)) continue;
+    const isEnum = /Enum\./.test(fd.__type);
+    const shown = fd.editorDisplayMode === "ValueOnly" || fd.editorDisplayMode === "NameAndValue";
+    if (!isEnum && !shown) continue;
+    const t = fd.__type.replace(/^Array<(.*)>$/, "$1");
+    if (!isEnum && !/^(Int|Float|Bool|String|Multilines)$/.test(t)) continue;
+    const v = Array.isArray(fi.__value) ? fi.__value.join(",") : String(fi.__value);
+    bits.push((fd.editorDisplayMode === "NameAndValue" && !isEnum) || t === "Bool" ? `${fd.identifier}=${v}` : v);
+  }
+  const out = bits.join(" ").replace(/\s+/g, " ");
+  return out.length > 24 ? out.slice(0, 23) + "." : out;
+}
+
 function tilesetImage(proj, uid) {
   const td = proj.tilesetDef(uid);
   if (!td || !td.relPath) return null;
@@ -123,6 +174,7 @@ function renderLevel(proj, level, opts = {}) {
     if (bg && p) c.image(bg, Math.round(p.cropRect[0]), Math.round(p.cropRect[1]), Math.round(p.cropRect[2]), Math.round(p.cropRect[3]), p.topLeftPx[0], p.topLeftPx[1], 0, 1, Math.round(p.cropRect[2] * p.scale[0]), Math.round(p.cropRect[3] * p.scale[1]));
   }
   const missing = new Set();
+  const labels = [];
   const want = opts.layers && opts.layers.map((s) => s.toLowerCase());
   const hide = (opts.hide || []).map((s) => s.toLowerCase());
   const layers = [...level.layerInstances].reverse(); // last = bottom
@@ -174,6 +226,7 @@ function renderLevel(proj, level, opts = {}) {
         }
         if (!drew) c.rect(x, y, e.width, e.height, col, 110 * op);
         c.outline(x, y, Math.max(2, e.width), Math.max(2, e.height), col, 255 * op);
+        if (opts.labels !== false) labels.push({ x, y, w: e.width, h: e.height, text: entityLabel(proj, ed, e), col });
       }
     }
   }
@@ -185,8 +238,28 @@ function renderLevel(proj, level, opts = {}) {
     scale = longest * 2 <= maxSize ? Math.min(4, Math.floor(maxSize / longest)) : Math.min(1, maxSize / longest);
   }
   let out = scale === 1 ? c : c.scaled(scale);
+  if (labels.length) drawLabels(out, labels, scale);
   if (opts.grid) out = addGrid(out, level, proj, scale, opts.gridLayer);
   return { png: out.toPng(), width: out.w, height: out.h, scale, missingImages: [...missing] };
+}
+
+/** Entity names above their boxes, on a dark tag, nudged up when they would overlap another label. */
+function drawLabels(c, labels, scale) {
+  const s = Math.max(c.w, c.h) >= 900 ? 2 : 1;
+  const h = 7 * s + 2 * s, placed = [];
+  const hit = (a) => placed.some((b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y);
+  for (const l of labels) {
+    const w = labelWidth(l.text, s) + 2 * s;
+    const cx = (l.x + l.w / 2) * scale;
+    const r = { x: Math.round(Math.min(Math.max(0, cx - w / 2), c.w - w)), y: Math.round(l.y * scale) - h - s, w, h };
+    for (let i = 0; i < 6 && hit(r); i++) r.y -= h + s;
+    if (r.y < 0) { r.y = Math.round((l.y + l.h) * scale) + s; while (hit(r) && r.y < c.h) r.y += h + s; }
+    if (r.y + h > c.h) r.y = c.h - h;
+    placed.push(r);
+    c.rect(r.x, r.y, r.w, r.h, [16, 16, 24], 200);
+    c.rect(r.x, r.y + r.h - s, r.w, s, l.col, 255);
+    label(c, l.text, r.x + s, r.y + s, [255, 255, 255], s);
+  }
 }
 
 function addGrid(c, level, proj, scale, layerName) {
@@ -226,7 +299,7 @@ function renderWorld(proj, world, opts = {}) {
   const out = new Canvas(Math.ceil((maxX - minX) * scale) + pad * 2, Math.ceil((maxY - minY) * scale) + pad * 2);
   out.fill([30, 30, 40]);
   levels.forEach((l, i) => {
-    const r = renderLevel(proj, l, { scale, entities: opts.entities !== false });
+    const r = renderLevel(proj, l, { scale, entities: opts.entities !== false, labels: false });
     const img = png.decode(r.png);
     const cv = new Canvas(img.width, img.height); cv.d = img.data;
     const x = pad + Math.round((pos[i][0] - minX) * scale), y = pad + Math.round((pos[i][1] - minY) * scale);
