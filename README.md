@@ -38,6 +38,10 @@ separate level files. It needs Node.js 18 or newer and has no dependencies.
 
 ## Install
 
+**Claude Desktop, the easy way:** download the `.mcpb` file from the [releases page](https://github.com/helloworldiesc/ldtk-mcp-lite/releases) and double-click it, then click Install. It uses Claude Desktop's built-in Node.js.
+
+**Any other client:**
+
 1. Install [Node.js](https://nodejs.org) 18 or newer.
 2. Download or clone this folder.
 3. Add it to your client. Replace `/path/to` with the real path:

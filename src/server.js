@@ -13,11 +13,13 @@ const STORE_URL = "https://strelizas.itch.io/ldtk-mcp";
 const R = require("./render");
 const png = require("./png");
 
-const VERSION = "1.1.1";
+const VERSION = "1.2.0";
 let project = null;
 
 function getProject(args) {
-  const p = args.project || (project ? project.file : process.env.LDTK_PROJECT);
+  // LDTK_PROJECT may come from an extension setting left blank (empty or an unfilled ${...} placeholder)
+  const envProject = /^\s*$|\$\{/.test(process.env.LDTK_PROJECT || "") ? null : process.env.LDTK_PROJECT;
+  const p = args.project || (project ? project.file : envProject);
   if (!p) throw new Error("No project open. Call ldtk_open_project with the path to your .ldtk file first.");
   const full = path.resolve(p);
   if (!project || project.file !== full) project = new LdtkProject(full);
