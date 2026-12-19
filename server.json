@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.helloworldiesc/ldtk-mcp-lite",
+  "title": "LDtk MCP Lite",
+  "description": "Inspect, render and validate LDtk game level projects: levels, entities, layers and world maps.",
+  "version": "1.2.0",
+  "repository": {
+    "url": "https://github.com/helloworldiesc/ldtk-mcp-lite",
+    "source": "github"
+  },
+  "websiteUrl": "https://strelizas.itch.io/ldtk-mcp",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/helloworldiesc/ldtk-mcp-lite/releases/download/v1.2.0/LDtk-MCP-Lite-v1.2.0.mcpb",
+      "fileSha256": "9f354222c06ee8cff3243c0d6187169b9d4f4ceb95626f0d028cb72d88505b61",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "LDTK_PROJECT",
+          "description": "Optional: path to the .ldtk project to open by default",
+          "isRequired": false,
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}
