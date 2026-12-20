@@ -14,7 +14,7 @@ const STORE_URL = "https://strelizas.itch.io/ldtk-mcp";
 const R = require("./render");
 const png = require("./png");
 
-const VERSION = "1.3.1";
+const VERSION = "1.3.2";
 let project = null;
 
 function getProject(args) {
@@ -48,12 +48,60 @@ const projectArg = S("string", "Path to the .ldtk file. Optional after ldtk_open
 const dryRunArg = S("boolean", "Check the edit without writing anything");
 const cellsArg = S("array", "List of [cx, cy] cells", { items: { type: "array", items: { type: "integer" } } });
 
+// Check and gently coerce arguments against a tool's schema, so a confused client gets a
+// clear message instead of an odd result: numbers for names become strings, "3" becomes 3,
+// "true" becomes true, null means "not given". Unknown argument names are refused.
+function typeOf(v) {
+  if (v === null || v === undefined) return "null";
+  if (Array.isArray(v)) return "array";
+  if (typeof v === "number") return Number.isInteger(v) ? "integer" : "number";
+  return typeof v;
+}
+function coerce(v, schema, where) {
+  const types = [].concat(schema.type || []);
+  if (!types.length) return v;
+  let t = typeOf(v);
+  const accepts = (x) => types.includes(x) || (x === "integer" && types.includes("number"));
+  if (!accepts(t)) {
+    if (t === "string" && v.trim() !== "" && !isNaN(Number(v)) && (accepts(typeOf(Number(v))))) v = Number(v);
+    else if (t === "string" && /^(true|false)$/i.test(v) && types.includes("boolean")) v = /^true$/i.test(v);
+    else if ((t === "integer" || t === "number") && types.includes("string")) v = String(v);
+    else if (t === "number" && types.includes("integer") && Number.isFinite(v)) throw new Error(`${where} must be a whole number, got ${v}`);
+    else throw new Error(`${where} must be ${types.join(" or ").replace("integer", "a whole number").replace("array", "a list").replace("object", "an object {...}")}, got ${t === "null" ? "null" : t === "array" ? "a list" : t === "object" ? "an object" : JSON.stringify(v)}`);
+    t = typeOf(v);
+  }
+  if ((t === "integer" || t === "number") && !Number.isFinite(v)) throw new Error(`${where} must be a finite number`);
+  if (schema.enum && !schema.enum.includes(v)) throw new Error(`${where} must be one of: ${schema.enum.join(", ")}`);
+  if (t === "array") {
+    if (schema.minItems !== undefined && v.length < schema.minItems) throw new Error(`${where} needs ${schema.minItems === schema.maxItems ? "exactly" : "at least"} ${schema.minItems} items, got ${v.length}`);
+    if (schema.maxItems !== undefined && v.length > schema.maxItems) throw new Error(`${where} takes at most ${schema.maxItems} items, got ${v.length}`);
+    if (schema.items) v = v.map((x, i) => coerce(x, schema.items, `${where}[${i}]`));
+  }
+  return v;
+}
+function checkArgs(tool, args) {
+  if (typeOf(args) !== "object") throw new Error("Arguments must be an object {...}");
+  const props = tool.inputSchema.properties || {};
+  const out = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (!(k in props)) throw new Error(`${tool.name} has no argument "${k}". Arguments: ${Object.keys(props).join(", ")}`);
+    if (v === null || v === undefined) continue;
+    out[k] = coerce(v, props[k], `"${k}"`);
+  }
+  for (const r of tool.inputSchema.required || []) if (out[r] === undefined || out[r] === "") throw new Error(`${tool.name} needs "${r}"`);
+  return out;
+}
+
 const tools = [
   {
     name: "ldtk_open_project",
     description: "Open an LDtk project (.ldtk) and return its structure: worlds, levels, layers with IntGrid values, entity types with their fields, tilesets and enums. Call this first.",
-    inputSchema: { type: "object", properties: { path: S("string", "Path to the .ldtk file") }, required: ["path"] },
-    run: (a) => { project = new LdtkProject(path.resolve(a.path)); return read.summary(project); },
+    inputSchema: { type: "object", properties: { path: S("string", "Path to the .ldtk file"), project: S("string", "Same as path (accepted for consistency with the other tools)") } },
+    run: (a) => {
+      const p = a.path || a.project;
+      if (!p) throw new Error("ldtk_open_project needs \"path\": the .ldtk file to open");
+      project = new LdtkProject(path.resolve(p)); return read.summary(project);
+    },
   },
   {
     name: "ldtk_get_level",
@@ -116,6 +164,7 @@ const tools = [
       const p = getProject(a);
       const td = p.defs.tilesets.find((t) => t.identifier === a.tileset || String(t.uid) === String(a.tileset));
       if (!td) throw new Error(`No tileset ${a.tileset}. Tilesets: ${p.defs.tilesets.map((t) => t.identifier).join(", ")}`);
+      if (!td.relPath) throw new Error(`Tileset ${td.identifier} has no image${td.embedAtlas ? " (it is LDtk's built-in " + td.embedAtlas + " atlas, which ships inside the LDtk app, not next to the project)" : ""}`);
       const img = png.decode(fs.readFileSync(path.resolve(p.dir, td.relPath)));
       const scale = Math.max(1, Math.min(4, Math.floor(1400 / Math.max(img.width, img.height))));
       const c = new R.Canvas(img.width, img.height);
@@ -482,7 +531,7 @@ function handle(msg) {
       if (tool && tool.edit && !ops) return reply({ content: [{ type: "text", text: `${tool.name} is part of the full edition of LDtk MCP (editing with exact auto-tiling, entities, levels, undo): ${STORE_URL}` }], isError: true });
       if (!tool) return fail(-32602, `Unknown tool ${params && params.name}`);
       try {
-        return reply({ content: toContent(tool.run(params.arguments || {})) });
+        return reply({ content: toContent(tool.run(checkArgs(tool, params.arguments || {}))) });
       } catch (e) {
         return reply({ content: [{ type: "text", text: "Error: " + e.message }], isError: true });
       }
